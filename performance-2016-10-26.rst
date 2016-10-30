@@ -2,7 +2,7 @@
 Initial semi-formal byteserver evaluation
 =========================================
 
-Oct 26 2016
+.. contents::
 
 The main goal of the byteserver is to provide a more (vertically)
 scalable ZEO server mainly by using a fast language not constrained by
@@ -193,4 +193,71 @@ The existing byteserver implementation is very basic (and
 incomplete).  It's likely that there's a lot of room to push
 performance further in the future.
 
+Update: pypy and multiple clients, AWS blunder
+==============================================
 
+Oct 30 2016
+
+At the Plone conference, I'd noted that some tests with PyPy suggested
+that it sped things up by 2x.  This was based on a conversation I had
+with Jason Madden last year.  This was with respect to ZEO4.  I looked
+back at those results and the speedups were for writes, not reads.
+With some help from Jason, I was able to reproduce those numbers. Note,
+however, that the numbers were for a client talking to a server on the
+same machine.
+
+I re-ran the earlier analysis to include pypy and along the way, ran
+into some issues.
+
+- When I performed the original analyses, I underestimated the danger
+  of saturating network connections between clients and servers in
+  AWS, especially for reads.  When redoing read tests, I used 5 ZEO
+  client machines, which were m4.10xlarge machines.  With these
+  machines, it appeared I was just beginning to saturate the network
+  at ~16 ZEO clients on a machine.  The next larger instance could do
+  a little bit more, but was quite a bit more expensive. I used 5
+  machines because asking for more would have required asking for an
+  EC2 limit increase and I didn't want to wait. :)
+
+- In my earlier analysis, I didn't notice that client machines were
+  created in a different availability zone, which made network
+  connections much slower.  This time, I was careful to make sure each
+  client was in the same AZ as the server. As a result, ping times
+  were .130 milliseconds, rather ~.430.
+
+- I also upped my game in the benchmark script by having it save data
+  files rather than reports, which in turn allows me to summarize
+  results as graphs rather than tables.
+
+I ran the analysis with Python 2.7 rather than 3.5 because pypy
+doesn't support Python 3.4 yet.  Pypy was used in the server, not the
+client.  The clients were the same across servers, except that the
+bytserver client used msgpack rather than pickle for network
+serialization.
+
+.. image:: zeo-server-2.7-performance.png
+
+Some things to note:
+
+- pypy is a big win for reads over cpython.
+
+- byteserver is still much faster than pypy
+
+- pypy is slower than cpython for writes. This is surprising.
+
+Read capacity
+-------------
+
+Observing ``htop`` on the server, CPU on the server for the server
+process hit 100% for cpython at around 8 concurrent read clients.  For
+pypy, the CPU was pegged at around 16 clients.
+
+For byteserver, up until around 60 read clients, CPU percentages
+were low and spread over multiple CPUs.  Over around 60 clients, one
+of the CPUs starts to load up and becomes pegged at around 80
+clients. My initial guess is that this was due to clients needing to
+synchronize to gain access to the index. I tried splitting the index
+into separate indexes by oid, but this made no difference. (It's
+possible that I screwed this up somehow, as it was a quick hack.) So
+the concentration of computation in a single processor remains a
+mystery.
