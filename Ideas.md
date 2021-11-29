@@ -1,0 +1,3 @@
+* Use a bloom filter to limit invalidations
+* Async or Hybrid async+threafs.
+* Support using a key-value store, like Big Table or HBase to store historical records.
